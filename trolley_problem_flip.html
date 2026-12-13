@@ -1325,6 +1325,9 @@ const state = {
   boilAcc: 0,
   boilIdx: 0,
   hitstop: 0,
+  impactTimer: 0,
+  slowMoTimer: 0,
+  slowMoScale: 1,
   gameoverTimer: 0,
   score: 0,
   bestScore: parseInt(safeGet('trolley_best_v6', '0'), 10) || 0,
@@ -1337,6 +1340,7 @@ const state = {
   shake: 0,
 
   camZoom: 1,
+  camZoomBoost: 0,
   camOffsetY: 0,
   camOffsetYVel: 0,
 
@@ -1355,7 +1359,8 @@ const state = {
   debris: [],
   smokes: [],
   ghosts: [],
-  scuffs: []
+  scuffs: [],
+  rings: []
 };
 
 const trolley = {
@@ -1379,6 +1384,7 @@ const trolley = {
   grindingWire: null,
   driftingTimer: 0,
   isSlamming: false,
+  slamBounceWindow: 0,
 
   squashX: 1, squashY: 1,
   squashVelX: 0, squashVelY: 0,
@@ -1484,6 +1490,38 @@ function worldToScreen(wx, wy) {
     x: anc.x + dx * c - dy * s,
     y: anc.y + state.camOffsetY + dx * s + dy * c
   };
+}
+
+function spawnImpactRings(wx, wy, maxR = 54, count = 2, rot = 0) {
+  for (let i = 0; i < count; i++) {
+    if (state.rings.length >= 14) state.rings.shift();
+    state.rings.push({
+      x: wx, y: wy,
+      r: 8 + i * 7,
+      maxR: maxR + i * 18,
+      life: 0.24 + i * 0.08,
+      maxLife: 0.24 + i * 0.08,
+      squashY: 0.32,
+      rot,
+      thick: 2.0 - i * 0.45
+    });
+  }
+}
+
+function spawnDustPuffs(wx, wy, count = 3) {
+  for (let i = 0; i < count; i++) {
+    if (state.smokes.length >= 24) state.smokes.shift();
+    state.smokes.push({
+      x: wx + (Math.random() - 0.5) * 34,
+      y: wy - 4 + (Math.random() - 0.5) * 8,
+      vx: -35 - Math.random() * 65,
+      vy: -22 - Math.random() * 32,
+      r: 4 + Math.random() * 4,
+      life: 0.42 + Math.random() * 0.22,
+      maxLife: 0.64,
+      phase: Math.random() * Math.PI * 2
+    });
+  }
 }
 
 function addRailScuff(wx, branch, len = 46, thick = 1.6) {
@@ -1609,10 +1647,15 @@ function triggerCrash() {
   state.gameoverTimer = 0;
   state.shake = 14;
   state.hitstop = 0.055;
+  state.impactTimer = 0.048;
+  state.slowMoTimer = 0.26;
+  state.slowMoScale = 0.30;
   SFX.playCrash();
   spawnDebris();
   const rail = getRailAt(trolley.x, trolley.branch);
-  spawnSparks(trolley.x, rail.y + getWheelOffset(trolley.perspScale) + trolley.y, 16, 2.2, 1);
+  const wy = rail.y + getWheelOffset(trolley.perspScale) + trolley.y;
+  spawnSparks(trolley.x, wy, 16, 2.2, 1);
+  spawnImpactRings(trolley.x, wy, 74, 2, rail.slope);
 
   const finalScore = Math.floor(state.score);
   if (finalScore > state.bestScore) {
@@ -1723,11 +1766,12 @@ function resetGame(startImmediately = false) {
   state.score = 0; state.savedCount = 0;
   state.combo = 1; state.comboTimer = 0; state.styleMeter = 0;
   state.speed = CONFIG.BASE_SPEED; state.distance = 0; state.shake = 0;
-  state.camZoom = 1; state.camOffsetY = 0; state.camOffsetYVel = 0;
+  state.camZoom = 1; state.camZoomBoost = 0; state.camOffsetY = 0; state.camOffsetYVel = 0;
+  state.impactTimer = 0; state.slowMoTimer = 0; state.slowMoScale = 1;
   state.railDip = 0; state.railDipVel = 0;
   state.nextSpawnX = 560; state.wavesSinceFork = 1;
   state.obstacles = []; state.ramps = []; state.forks = []; state.wires = [];
-  state.sparks = []; state.callouts = []; state.debris = []; state.smokes = []; state.ghosts = []; state.scuffs = [];
+  state.sparks = []; state.callouts = []; state.debris = []; state.smokes = []; state.ghosts = []; state.scuffs = []; state.rings = [];
   state.boilAcc = 0;
 
   trolley.x = 0; trolley.y = 0; trolley.vy = 0;
@@ -1737,7 +1781,7 @@ function resetGame(startImmediately = false) {
   trolley.accumRot = 0; trolley.flipsThisAir = 0; trolley.flipFlash = 0;
   trolley.isManual = false; trolley.manualType = -1; trolley.manualTimer = 0;
   trolley.springCharge = 0; trolley.grindingWire = null;
-  trolley.driftingTimer = 0; trolley.isSlamming = false;
+  trolley.driftingTimer = 0; trolley.isSlamming = false; trolley.slamBounceWindow = 0;
   trolley.squashX = 1; trolley.squashY = 1;
   trolley.squashVelX = 0; trolley.squashVelY = 0;
   trolley.bend = 0; trolley.shear = 0;
@@ -1797,14 +1841,32 @@ function doJump() {
       }
     }
 
+    const isSlamBounce = trolley.slamBounceWindow > 0;
+    trolley.slamBounceWindow = 0;
     const manualBoost = trolley.isManual ? 1.15 : 1.0;
     const chargeBoost = 1.0 + trolley.springCharge * 0.085;
-    trolley.vy = CONFIG.JUMP_VY * manualBoost * chargeBoost;
+    trolley.vy = isSlamBounce
+      ? CONFIG.RAMP_VY * 1.04
+      : CONFIG.JUMP_VY * manualBoost * chargeBoost;
     trolley.onGround = false;
     trolley.coyote = 0;
     trolley.isSlamming = false;
     trolley.accumRot = 0;
     trolley.flipsThisAir = 0;
+
+    if (isSlamBounce) {
+      trolley.isManual = false;
+      trolley.manualTimer = 0;
+      trolley.squashX = 0.76; trolley.squashY = 1.32;
+      trolley.bend = -0.34; trolley.shear = -0.16;
+      state.railDipVel += 260; state.railDipX = trolley.x;
+      SFX.playJump(1.36);
+      spawnSparks(trolley.x, worldY, 12, 1.5, 1);
+      spawnImpactRings(trolley.x, worldY, 64, 2, rail.slope);
+      spawnDustPuffs(trolley.x, worldY, 3);
+      addScore(95, 'СЛЭМ-БАТУТ!', trolley.x, worldY - 82, true);
+      return;
+    }
 
     if (trolley.isManual) {
       const mLabel = trolley.manualType < 0 ? 'ОЛЛИ С МАНУАЛА!' : 'НОУЗ-ОЛЛИ!';
@@ -1891,8 +1953,12 @@ function handleLanding(rail) {
     const f = state.forks[i];
     if (!f.drifted && flipped > 0 && Math.abs(trolley.x - (f.x0 + 35)) < 85 && absErr <= CONFIG.MANUAL_MAX_ANG) {
       f.drifted = true; f.leverPanic = 1.2; trolley.driftingTimer = 1.1;
+      state.impactTimer = 0.044;
+      state.camZoomBoost = 0.06;
       addScore(350, 'МУЛЬТИ-ТРЕК ДРИФТ!', trolley.x, wheelY - 95, true);
       spawnSparks(trolley.x, wheelY, 18, 2.0, 1);
+      spawnImpactRings(trolley.x, wheelY, 72, 2, rail.slope);
+      spawnDustPuffs(trolley.x, wheelY, 4);
     }
   }
 
@@ -1958,13 +2024,20 @@ function handleLanding(rail) {
   // 4. ЧИСТОЕ ПРИЗЕМЛЕНИЕ (±10°)
   trolley.angle = rail.slope;
   trolley.isManual = false;
+  if (wasSlam) trolley.slamBounceWindow = 0.14;
   if (flipped > 0) {
     trolley.springCharge = Math.min(3, trolley.springCharge + 1);
     state.speed = Math.min(CONFIG.MAX_SPEED, state.speed + 42 * flipped + (wasSlam ? 28 : 0));
     state.hitstop = wasSlam ? 0.042 : 0.028;
+    if (wasSlam || flipped >= 2) {
+      state.impactTimer = 0.042;
+      state.camZoomBoost = 0.05;
+    }
     state.shake = Math.min(9, 3 + flipped * 2);
     SFX.playLand('clean');
     spawnSparks(trolley.x, wheelY, 10 + flipped * 4, 1.5, 1);
+    spawnImpactRings(trolley.x, wheelY, wasSlam ? 66 : 52, wasSlam ? 2 : 1, rail.slope);
+    spawnDustPuffs(trolley.x, wheelY, wasSlam ? 4 : 2);
     addRailScuff(trolley.x, trolley.branch, wasSlam ? 68 : 44, wasSlam ? 2.1 : 1.5);
     const label = wasSlam
       ? `СЛЭМ-ФЛИП ×${flipped}!`
@@ -1974,6 +2047,8 @@ function handleLanding(rail) {
     SFX.playLand(wasSlam ? 'clean' : 'normal');
     spawnSparks(trolley.x, wheelY, wasSlam ? 9 : 4, 1.0, 1);
     if (wasSlam) {
+      spawnImpactRings(trolley.x, wheelY, 62, 2, rail.slope);
+      spawnDustPuffs(trolley.x, wheelY, 3);
       addRailScuff(trolley.x, trolley.branch, 62, 2.0);
       state.speed = Math.min(CONFIG.MAX_SPEED, state.speed + 24);
     }
@@ -1981,14 +2056,21 @@ function handleLanding(rail) {
   trolley.flipsThisAir = 0; trolley.accumRot = 0;
 }
 
-function update(dt) {
+function update(rawDt) {
+  if (state.paused) return;
+  if (state.impactTimer > 0) state.impactTimer = Math.max(0, state.impactTimer - rawDt);
+  if (state.hitstop > 0) { state.hitstop -= rawDt; return; }
+  let dt = rawDt;
+  if (state.slowMoTimer > 0) {
+    state.slowMoTimer = Math.max(0, state.slowMoTimer - rawDt);
+    dt = rawDt * state.slowMoScale;
+  }
+  state.camZoomBoost *= Math.exp(-7.5 * rawDt);
   state.time += dt;
   const rkBoil = state.mode === 'play' ? getCurrentRank().idx : 0;
   const boilFps = CONFIG.BOIL_FPS + (rkBoil >= 4 ? (rkBoil - 3) * 1.7 : 0);
   state.boilAcc += dt * boilFps;
   state.boilIdx = Math.floor(state.boilAcc);
-  if (state.paused) return;
-  if (state.hitstop > 0) { state.hitstop -= dt; return; }
 
   state.shake = Math.max(0, state.shake - dt * 36);
   state.railDipVel += (-state.railDip * 190 - state.railDipVel * 14) * dt;
@@ -2010,6 +2092,18 @@ function update(dt) {
     state.ghosts[i].life -= dt;
     if (state.ghosts[i].life <= 0) state.ghosts.splice(i, 1);
   }
+  for (let i = state.rings.length - 1; i >= 0; i--) {
+    const rg = state.rings[i];
+    rg.life -= dt;
+    const prog = 1 - Math.max(0, rg.life / rg.maxLife);
+    rg.r = 8 + (rg.maxR - 8) * (1 - (1 - prog) * (1 - prog));
+    if (rg.life <= 0) state.rings.splice(i, 1);
+  }
+  for (let i = state.smokes.length - 1; i >= 0; i--) {
+    const sm = state.smokes[i];
+    sm.life -= dt; sm.x += sm.vx * dt; sm.y += sm.vy * dt; sm.r += dt * 14;
+    if (sm.life <= 0) state.smokes.splice(i, 1);
+  }
 
   if (state.mode === 'gameover') {
     state.gameoverTimer += dt;
@@ -2026,11 +2120,6 @@ function update(dt) {
           db.vy = 0; db.vx *= Math.exp(-4.5 * dt); db.vrot *= Math.exp(-5.0 * dt);
         }
       }
-    }
-    for (let i = state.smokes.length - 1; i >= 0; i--) {
-      const sm = state.smokes[i];
-      sm.life -= dt; sm.x += sm.vx * dt; sm.y += sm.vy * dt; sm.r += dt * 14;
-      if (sm.life <= 0) state.smokes.splice(i, 1);
     }
     return;
   }
@@ -2061,6 +2150,7 @@ function update(dt) {
   }
 
   if (trolley.flipFlash > 0) trolley.flipFlash = Math.max(0, trolley.flipFlash - dt);
+  if (trolley.slamBounceWindow > 0) trolley.slamBounceWindow = Math.max(0, trolley.slamBounceWindow - dt);
   if (trolley.driftingTimer > 0) {
     trolley.driftingTimer = Math.max(0, trolley.driftingTimer - dt);
     if (Math.random() < 0.6) spawnSparks(trolley.x - 10, getWheelOffset(1), 2, 1.6, 1);
@@ -2073,8 +2163,8 @@ function update(dt) {
   }
   trolley.perspScale += (rail.scale - trolley.perspScale) * Math.min(1, dt * 12);
 
-  const targetZoom = Math.max(0.84, Math.min(1.02,
-    1.0 - Math.max(0, -trolley.y) * 0.00052 - (state.speed - CONFIG.BASE_SPEED) * 0.00022
+  const targetZoom = Math.max(0.84, Math.min(1.08,
+    1.0 - Math.max(0, -trolley.y) * 0.00052 - (state.speed - CONFIG.BASE_SPEED) * 0.00022 + state.camZoomBoost
   ));
   state.camZoom += (targetZoom - state.camZoom) * Math.min(1, dt * 4.5);
 
@@ -2141,6 +2231,8 @@ function update(dt) {
         trolley.squashX = 0.80; trolley.squashY = 1.28; trolley.bend = -0.34;
         SFX.playJump(1.32);
         spawnSparks(rp.x + rp.w, wheelBaseY - rp.h, 11, 1.3, 1);
+        spawnImpactRings(rp.x + rp.w, wheelBaseY - rp.h, 52, 1, -0.3);
+        spawnDustPuffs(rp.x + rp.w, wheelBaseY - rp.h, 2);
         addCallout('ТРАМПЛИН!', rp.x + rp.w, wheelBaseY - 82, 1.05);
       }
     }
@@ -2252,9 +2344,17 @@ function update(dt) {
       if (o.minClear >= 19 * trolley.perspScale && o.minClear <= 64 && !o.nearMissed) {
         o.nearMissed = true;
         SFX.playNearMiss();
-        state.hitstop = Math.max(state.hitstop, 0.024);
+        const ultraClose = o.minClear <= 38 || trolley.flipsThisAir > 0;
+        state.hitstop = Math.max(state.hitstop, ultraClose ? 0.032 : 0.024);
+        if (ultraClose) {
+          state.slowMoTimer = Math.max(state.slowMoTimer, 0.14);
+          state.slowMoScale = 0.38;
+          state.camZoomBoost = Math.max(state.camZoomBoost, 0.065);
+          if (trolley.flipsThisAir > 0) state.impactTimer = Math.max(state.impactTimer, 0.036);
+          spawnImpactRings(o.x, obsRail.y - 10, 48, 1, obsRail.slope);
+        }
         spawnSparks(o.x, obsRail.y - 12, 7, 1.5, 1);
-        addScore(basePts + 85, 'ПО БРИТВЕ!', o.x, obsRail.y - 72, true);
+        addScore(basePts + (ultraClose ? 115 : 85), ultraClose ? 'ВПРИТЫК!' : 'ПО БРИТВЕ!', o.x, obsRail.y - 72, true);
       } else {
         addScore(basePts, o.count >= 5 ? 'ПЯТЁРКА СПАСЕНА!' : '', o.x, obsRail.y - 62, false);
       }
@@ -2543,12 +2643,37 @@ function drawDebrisAndSmoke() {
     ctx.restore();
   }
   ctx.restore();
+}
 
+function drawRingsAndSmokes() {
+  // Карандашные ударные кольца при слэме / сальто / трамплине
+  for (let i = 0; i < state.rings.length; i++) {
+    const rg = state.rings[i];
+    const a = Math.max(0, rg.life / rg.maxLife);
+    ctx.save();
+    ctx.translate(rg.x, rg.y);
+    ctx.rotate(rg.rot);
+    ctx.strokeStyle = `rgba(22, 22, 22, ${(a * 0.72).toFixed(3)})`;
+    ctx.lineWidth = rg.thick * (0.6 + 0.4 * a);
+    ctx.beginPath();
+    const segs = 16;
+    for (let s = 0; s <= segs; s++) {
+      const ang = (s / segs) * Math.PI * 2;
+      const wob = 1 + boilHash(s * 2.7 + i, state.boilIdx) * 0.06;
+      const px = Math.cos(ang) * rg.r * wob;
+      const py = Math.sin(ang) * rg.r * rg.squashY * wob;
+      if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Спиральные облачка пыли и дыма
   for (let i = 0; i < state.smokes.length; i++) {
     const sm = state.smokes[i];
     const alpha = Math.max(0, sm.life / sm.maxLife) * 0.55;
     ctx.save(); ctx.translate(sm.x, sm.y);
-    ctx.strokeStyle = `rgba(30, 30, 30, ${alpha})`; ctx.lineWidth = 1.3;
+    ctx.strokeStyle = `rgba(30, 30, 30, ${alpha.toFixed(3)})`; ctx.lineWidth = 1.3;
     ctx.beginPath();
     for (let t = 0; t < 18; t++) {
       const ang = t * 0.55 + sm.phase, rr = (t / 18) * sm.r;
@@ -2742,9 +2867,20 @@ function render() {
     else drawTrolleyEntity();
   }
 
+  drawRingsAndSmokes();
   drawSparks();
   ctx.restore();
   drawCallouts();
+
+  // Комиксный импакт-фрейм (краткая инверсия на 2–3 кадра)
+  if (state.impactTimer > 0) {
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = 'difference';
+    ctx.fillStyle = '#f2efe6';
+    ctx.fillRect(0, 0, viewW, viewH);
+    ctx.restore();
+  }
 }
 
 // ============================================================
