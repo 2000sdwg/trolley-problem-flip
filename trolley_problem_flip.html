@@ -1177,7 +1177,7 @@ const WebGLDeformer = (() => {
     try {
       glCanvas = document.createElement('canvas');
       glCanvas.width = BUF_SIZE; glCanvas.height = BUF_SIZE;
-      gl = glCanvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true });
+      gl = glCanvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: true });
       if (!gl) return;
       const vsSrc = `
         attribute vec2 aPos; varying vec2 vUv;
@@ -1234,9 +1234,11 @@ const WebGLDeformer = (() => {
 
   function drawTrolley(ctx2d, imgCanvas, cx, cy, drawW, drawH, angleRad, bend, squashX, squashY, shear) {
     if (!imgCanvas) return;
-    if (!gl || !prog) {
-      ctx2d.save(); ctx2d.translate(cx, cy); ctx2d.rotate(angleRad);
-      ctx2d.transform(squashX, 0, shear, squashY, 0, 0);
+    const noDeform = Math.abs(bend) < 0.002 && Math.abs(squashX - 1) < 0.002 && Math.abs(squashY - 1) < 0.002 && Math.abs(shear) < 0.002;
+    if (!gl || !prog || noDeform) {
+      ctx2d.save(); ctx2d.translate(cx, cy);
+      if (angleRad !== 0) ctx2d.rotate(angleRad);
+      if (!noDeform) ctx2d.transform(squashX, 0, shear, squashY, 0, 0);
       ctx2d.drawImage(imgCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx2d.restore(); return;
     }
@@ -1260,6 +1262,16 @@ const WebGLDeformer = (() => {
 // МОДУЛЬ 4: ФОН БУМАГИ И ШУМ «КИПЕНИЯ» ЛИНИЙ
 // ============================================================
 let paperPattern = null;
+let bgCanvas = null;
+function rebuildBgCache() {
+  if (!bgCanvas) bgCanvas = document.createElement('canvas');
+  bgCanvas.width = Math.max(1, canvas.width);
+  bgCanvas.height = Math.max(1, canvas.height);
+  const bg = bgCanvas.getContext('2d', { alpha: false });
+  bg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  bg.fillStyle = paperPattern || PAPER_HEX;
+  bg.fillRect(0, 0, viewW, viewH);
+}
 function buildPaperPattern() {
   const pc = document.createElement('canvas');
   pc.width = 140; pc.height = 140;
@@ -1285,6 +1297,7 @@ function buildPaperPattern() {
     pg.stroke();
   }
   paperPattern = ctx.createPattern(pc, 'repeat');
+  rebuildBgCache();
 }
 
 function boilHash(v, boilIdx) {
@@ -1474,8 +1487,12 @@ function worldToScreen(wx, wy) {
 function addCallout(text, wx, wy, scale = 1) {
   const pt = worldToScreen(wx, wy);
   const margin = 82;
+  const sz = Math.round(17 * scale);
+  const font = `700 ${sz}px "Comic Sans MS", "Marker Felt", cursive, sans-serif`;
+  ctx.font = font;
+  const tw = ctx.measureText(text).width;
   state.callouts.push({
-    text,
+    text, sz, font, tw,
     x: Math.max(margin, Math.min(viewW - margin, pt.x)),
     y: Math.max(96, Math.min(viewH - 60, pt.y)),
     vy: -46, life: 1.0, maxLife: 1.0, scale
@@ -1518,14 +1535,26 @@ function getCurrentRank() {
   return { idx, label: cur.label, pct };
 }
 
+const hudCache = { score: -1, rank: '', pct: '', combo: -1, saved: -1, charge: -1 };
 function updateHUD() {
-  hudScore.textContent = Math.floor(state.score);
+  const sc = Math.floor(state.score);
+  if (sc !== hudCache.score) { hudCache.score = sc; hudScore.textContent = sc; }
   const rk = getCurrentRank();
-  hudRank.textContent = rk.label;
-  hudRankBar.style.width = rk.pct.toFixed(0) + '%';
-  hudCombo.textContent = state.combo > 1 ? `Комбо x${state.combo}` : 'x1';
-  hudSaved.textContent = `Спасено: ${state.savedCount}`;
-  hudCharge.textContent = trolley.springCharge > 0 ? '⚡'.repeat(trolley.springCharge) : '';
+  if (rk.label !== hudCache.rank) { hudCache.rank = rk.label; hudRank.textContent = rk.label; }
+  const pctStr = rk.pct.toFixed(0) + '%';
+  if (pctStr !== hudCache.pct) { hudCache.pct = pctStr; hudRankBar.style.width = pctStr; }
+  if (state.combo !== hudCache.combo) {
+    hudCache.combo = state.combo;
+    hudCombo.textContent = state.combo > 1 ? `Комбо x${state.combo}` : 'x1';
+  }
+  if (state.savedCount !== hudCache.saved) {
+    hudCache.saved = state.savedCount;
+    hudSaved.textContent = `Спасено: ${state.savedCount}`;
+  }
+  if (trolley.springCharge !== hudCache.charge) {
+    hudCache.charge = trolley.springCharge;
+    hudCharge.textContent = trolley.springCharge > 0 ? '⚡'.repeat(trolley.springCharge) : '';
+  }
 }
 
 function spawnDebris() {
@@ -2228,9 +2257,8 @@ function update(dt) {
 // ============================================================
 function strokeSketchPath(points, width = 1.45, alpha = 0.92, boilAmp = 0.85) {
   if (points.length < 2) return;
-  ctx.save();
   ctx.strokeStyle = `rgba(22, 22, 22, ${alpha})`;
-  ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineWidth = width;
   ctx.beginPath();
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
@@ -2240,7 +2268,6 @@ function strokeSketchPath(points, width = 1.45, alpha = 0.92, boilAmp = 0.85) {
     else ctx.lineTo(p.x + jx, p.y + jy);
   }
   ctx.stroke();
-  ctx.restore();
 }
 
 function drawUpperForks(minX, maxX) {
@@ -2336,12 +2363,17 @@ function drawObstaclesByBranch(minX, maxX, branchFilter) {
       const px = o.x + k * step;
       const rail = getRailAt(px, o.branch);
       const dip = trolley.branch === o.branch ? getRailDipAt(px) : 0;
-      ctx.save();
-      ctx.translate(px, rail.y + dip + 2 * rail.scale);
-      ctx.rotate(rail.slope);
       const jitter = o.panic > 0 ? Math.sin(state.time * 50 + k * 2) * 1.4 * o.panic : 0;
-      ctx.drawImage(frame, -pw * 0.5 + jitter, -ph * 0.54, pw, ph);
-      ctx.restore();
+      const py = rail.y + dip + 2 * rail.scale;
+      if (rail.slope === 0) {
+        ctx.drawImage(frame, px - pw * 0.5 + jitter, py - ph * 0.54, pw, ph);
+      } else {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(rail.slope);
+        ctx.drawImage(frame, -pw * 0.5 + jitter, -ph * 0.54, pw, ph);
+        ctx.restore();
+      }
     }
 
     if (o.panic > 0) {
@@ -2370,13 +2402,15 @@ function drawTrolleyEntity() {
   const wheelY = rail.y + dip + getWheelOffset(sc);
   const cy = wheelY + trolley.y + trolley.suspY - h * 0.48;
 
-  // Полупрозрачные шлейфы при сальто
+  // Полупрозрачные шлейфы при сальто (быстрый 2D-рендер без WebGL readback)
   for (let i = 0; i < state.ghosts.length; i++) {
     const g = state.ghosts[i];
     const gd = getTrolleyDims(g.scale);
     ctx.save();
     ctx.globalAlpha = (g.life / g.maxLife) * 0.22;
-    WebGLDeformer.drawTrolley(ctx, frame, g.x, g.y - gd.h * 0.48, gd.w, gd.h, g.angle, g.bend, 1, 1, 0);
+    ctx.translate(g.x, g.y - gd.h * 0.48);
+    ctx.rotate(g.angle);
+    ctx.drawImage(frame, -gd.w * 0.5, -gd.h * 0.5, gd.w, gd.h);
     ctx.restore();
   }
 
@@ -2486,15 +2520,15 @@ function drawSpeedLines() {
 }
 
 function drawCallouts() {
+  if (!state.callouts.length) return;
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  let lastFont = '';
   for (let i = 0; i < state.callouts.length; i++) {
     const c = state.callouts[i];
     const a = Math.min(1, (c.life / c.maxLife) * 1.6);
-    const sz = Math.round(17 * c.scale);
-    ctx.font = `700 ${sz}px "Comic Sans MS", "Marker Felt", cursive, sans-serif`;
+    if (c.font !== lastFont) { ctx.font = c.font; lastFont = c.font; }
     ctx.fillStyle = `rgba(247, 245, 238, ${a * 0.78})`;
-    const tw = ctx.measureText(c.text).width;
-    ctx.fillRect(c.x - tw * 0.5 - 6, c.y - sz * 0.6, tw + 12, sz * 1.2);
+    ctx.fillRect(c.x - c.tw * 0.5 - 6, c.y - c.sz * 0.6, c.tw + 12, c.sz * 1.2);
     ctx.fillStyle = `rgba(22, 22, 22, ${a})`;
     ctx.fillText(c.text, c.x, c.y);
   }
@@ -2502,9 +2536,16 @@ function drawCallouts() {
 }
 
 function render() {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = paperPattern || PAPER_HEX;
-  ctx.fillRect(0, 0, viewW, viewH);
+  if (bgCanvas) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(bgCanvas, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  } else {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = paperPattern || PAPER_HEX;
+    ctx.fillRect(0, 0, viewW, viewH);
+  }
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   drawSpeedLines();
 
   const anc = getAnchor();
@@ -2549,11 +2590,12 @@ function render() {
 function resize() {
   viewW = window.innerWidth;
   viewH = window.innerHeight;
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   canvas.width = Math.round(viewW * dpr);
   canvas.height = Math.round(viewH * dpr);
   canvas.style.width = viewW + 'px';
   canvas.style.height = viewH + 'px';
+  if (paperPattern) rebuildBgCache();
 }
 
 function setMenuOpen(open) {
