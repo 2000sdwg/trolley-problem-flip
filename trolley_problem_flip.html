@@ -1322,6 +1322,7 @@ const state = {
   mode: 'ready', // 'ready' | 'play' | 'gameover'
   paused: false,
   time: 0,
+  boilAcc: 0,
   boilIdx: 0,
   hitstop: 0,
   gameoverTimer: 0,
@@ -1353,7 +1354,8 @@ const state = {
   callouts: [],
   debris: [],
   smokes: [],
-  ghosts: []
+  ghosts: [],
+  scuffs: []
 };
 
 const trolley = {
@@ -1482,6 +1484,11 @@ function worldToScreen(wx, wy) {
     x: anc.x + dx * c - dy * s,
     y: anc.y + state.camOffsetY + dx * s + dy * c
   };
+}
+
+function addRailScuff(wx, branch, len = 46, thick = 1.6) {
+  if (state.scuffs.length >= 28) state.scuffs.shift();
+  state.scuffs.push({ x: wx - len * 0.5, branch, len, thick });
 }
 
 function addCallout(text, wx, wy, scale = 1) {
@@ -1704,6 +1711,7 @@ function ensureWorldAhead() {
   state.ramps = state.ramps.filter(r => r.x + r.w > cullX);
   state.forks = state.forks.filter(f => f.x1 > cullX);
   state.wires = state.wires.filter(w => w.x1 > cullX);
+  state.scuffs = state.scuffs.filter(s => s.x + s.len > cullX);
 }
 
 // ============================================================
@@ -1719,7 +1727,8 @@ function resetGame(startImmediately = false) {
   state.railDip = 0; state.railDipVel = 0;
   state.nextSpawnX = 560; state.wavesSinceFork = 1;
   state.obstacles = []; state.ramps = []; state.forks = []; state.wires = [];
-  state.sparks = []; state.callouts = []; state.debris = []; state.smokes = []; state.ghosts = [];
+  state.sparks = []; state.callouts = []; state.debris = []; state.smokes = []; state.ghosts = []; state.scuffs = [];
+  state.boilAcc = 0;
 
   trolley.x = 0; trolley.y = 0; trolley.vy = 0;
   trolley.branch = 0; trolley.perspScale = 1.0;
@@ -1907,6 +1916,7 @@ function handleLanding(rail) {
     state.railDipVel += 210; state.railDipX = trolley.x;
     SFX.playLand('sketchy');
     spawnSparks(trolley.x, wheelY, 12, 1.8, 1);
+    addRailScuff(trolley.x, trolley.branch, 74, 2.2);
     addCallout('НА ГРАНИ!', trolley.x, wheelY - 72, 1.0);
     return;
   }
@@ -1955,6 +1965,7 @@ function handleLanding(rail) {
     state.shake = Math.min(9, 3 + flipped * 2);
     SFX.playLand('clean');
     spawnSparks(trolley.x, wheelY, 10 + flipped * 4, 1.5, 1);
+    addRailScuff(trolley.x, trolley.branch, wasSlam ? 68 : 44, wasSlam ? 2.1 : 1.5);
     const label = wasSlam
       ? `СЛЭМ-ФЛИП ×${flipped}!`
       : (flipped === 1 ? 'ЧИСТОЕ САЛЬТО!' : `СУПЕР-САЛЬТО ×${flipped}!`);
@@ -1962,14 +1973,20 @@ function handleLanding(rail) {
   } else {
     SFX.playLand(wasSlam ? 'clean' : 'normal');
     spawnSparks(trolley.x, wheelY, wasSlam ? 9 : 4, 1.0, 1);
-    if (wasSlam) state.speed = Math.min(CONFIG.MAX_SPEED, state.speed + 24);
+    if (wasSlam) {
+      addRailScuff(trolley.x, trolley.branch, 62, 2.0);
+      state.speed = Math.min(CONFIG.MAX_SPEED, state.speed + 24);
+    }
   }
   trolley.flipsThisAir = 0; trolley.accumRot = 0;
 }
 
 function update(dt) {
   state.time += dt;
-  state.boilIdx = Math.floor(state.time * CONFIG.BOIL_FPS);
+  const rkBoil = state.mode === 'play' ? getCurrentRank().idx : 0;
+  const boilFps = CONFIG.BOIL_FPS + (rkBoil >= 4 ? (rkBoil - 3) * 1.7 : 0);
+  state.boilAcc += dt * boilFps;
+  state.boilIdx = Math.floor(state.boilAcc);
   if (state.paused) return;
   if (state.hitstop > 0) { state.hitstop -= dt; return; }
 
@@ -2107,6 +2124,7 @@ function update(dt) {
       if (Math.random() < 0.45) {
         const sparkX = trolley.x + (trolley.manualType < 0 ? -30 : 30) * trolley.perspScale;
         spawnSparks(sparkX, wheelBaseY, 1, 0.8, 1);
+        if (Math.random() < 0.35) addRailScuff(sparkX, trolley.branch, 28, 1.3);
       }
       if (trolley.manualTimer > 4.0) trolley.isManual = false;
     } else {
@@ -2285,6 +2303,18 @@ function drawUpperForks(minX, maxX) {
       uTop.push({ x: fx, y: r.y + dip - gap * 0.5 });
       uBot.push({ x: fx, y: r.y + dip + gap * 0.5 });
     }
+    // Редкие карандашные шпалы на дальней ветке
+    ctx.strokeStyle = 'rgba(22, 22, 22, 0.24)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (let s = 1; s < segs; s += 2) {
+      const tPt = uTop[s], bPt = uBot[s];
+      const j = boilHash(tPt.x * 0.05, state.boilIdx) * 0.9;
+      ctx.moveTo(tPt.x - 2 + j, tPt.y - 1.5);
+      ctx.lineTo(bPt.x + 2 + j, bPt.y + 1.5);
+    }
+    ctx.stroke();
+
     strokeSketchPath(uTop, 1.35, 0.84, 0.65);
     strokeSketchPath(uBot, 1.35, 0.84, 0.65);
 
@@ -2314,6 +2344,45 @@ function drawMainRail(minX, maxX) {
     topPts.push({ x, y: dip - halfGap });
     botPts.push({ x, y: dip + halfGap });
   }
+
+  // Карандашные шпалы (резко усиливают ощущение скорости)
+  const slStep = 44;
+  const spdRatio = Math.max(0, (state.speed - CONFIG.BASE_SPEED) / (CONFIG.MAX_SPEED - CONFIG.BASE_SPEED));
+  const smear = spdRatio * 9;
+  ctx.strokeStyle = 'rgba(22, 22, 22, 0.30)';
+  ctx.lineWidth = 1.35;
+  ctx.beginPath();
+  for (let sx = Math.floor(minX / slStep) * slStep; sx <= maxX + slStep; sx += slStep) {
+    const dip = trolley.branch === 0 ? getRailDipAt(sx) : 0;
+    const jx = boilHash(sx * 0.04, state.boilIdx) * 1.0;
+    const tilt = boilHash(sx * 0.11, 0) * 2.4;
+    ctx.moveTo(sx - 3 + tilt + jx, dip - halfGap - 2.5);
+    ctx.lineTo(sx + 3 - tilt + jx, dip + halfGap + 2.5);
+    if (smear > 1.5) {
+      ctx.moveTo(sx - smear, dip);
+      ctx.lineTo(sx, dip);
+    }
+  }
+  ctx.stroke();
+
+  // Тормозные «черкаши» на рельсах от слэмов и мануалов
+  if (state.scuffs.length) {
+    ctx.strokeStyle = 'rgba(22, 22, 22, 0.42)';
+    for (let i = 0; i < state.scuffs.length; i++) {
+      const sc = state.scuffs[i];
+      if (sc.x + sc.len < minX || sc.x > maxX) continue;
+      const r = getRailAt(sc.x + sc.len * 0.5, sc.branch);
+      const hg = CONFIG.RAIL_GAP * 0.5 * r.scale;
+      ctx.lineWidth = sc.thick;
+      ctx.beginPath();
+      ctx.moveTo(sc.x, r.y - hg + 1.5);
+      ctx.lineTo(sc.x + sc.len, r.y - hg + 1.5);
+      ctx.moveTo(sc.x + 5, r.y + hg - 1.5);
+      ctx.lineTo(sc.x + sc.len - 4, r.y + hg - 1.5);
+      ctx.stroke();
+    }
+  }
+
   strokeSketchPath(topPts, 1.5, 0.92, 0.75);
   strokeSketchPath(botPts, 1.5, 0.92, 0.75);
 }
@@ -2505,18 +2574,111 @@ function drawSparks() {
   ctx.restore();
 }
 
+const MARGIN_NOTES = [
+  'утилитаризм?', 'кант против!', '← стрелка', '360°!',
+  'моральный дрифт', 'не тормози!', 'выбор за тобой', 'а если прыгнуть?'
+];
+
+function drawNotebookParallax() {
+  const tileW = 380;
+  const scrollX = trolley.x * 0.22;
+  const firstTile = Math.floor(scrollX / tileW) - 1;
+  const lastTile = firstTile + Math.ceil(viewW / tileW) + 2;
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(22, 22, 22, 0.11)';
+  ctx.fillStyle = 'rgba(22, 22, 22, 0.12)';
+  ctx.lineWidth = 1.15;
+  ctx.font = 'italic 600 13px "Comic Sans MS", "Marker Felt", cursive, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  ctx.beginPath();
+  for (let t = firstTile; t <= lastTile; t++) {
+    const sx = t * tileW - scrollX;
+    const h1 = Math.abs(Math.sin(t * 12.9898) * 43758.5453) % 1;
+    const h2 = Math.abs(Math.sin(t * 78.233 + 1.7) * 24634.6345) % 1;
+    const jx = boilHash(t * 1.9, state.boilIdx) * 0.7;
+
+    // 1. Кривое облачко-завиток в верхней трети
+    const cx = sx + 60 + h1 * 180 + jx;
+    const cy = 58 + h2 * Math.min(130, viewH * 0.22);
+    ctx.moveTo(cx - 26, cy + 4);
+    ctx.quadraticCurveTo(cx - 20, cy - 12, cx - 4, cy - 8);
+    ctx.quadraticCurveTo(cx + 8, cy - 20, cx + 22, cy - 6);
+    ctx.quadraticCurveTo(cx + 34, cy - 4, cx + 28, cy + 6);
+    ctx.quadraticCurveTo(cx + 2, cy + 11, cx - 26, cy + 4);
+
+    // 2. Дальний столб ЛЭП / фонарный набросок через раз
+    if ((t & 1) === 0) {
+      const px = sx + 240 + h2 * 90 + jx;
+      const baseY = viewH * 0.72 + h1 * 45;
+      const topY = baseY - (85 + h1 * 45);
+      ctx.moveTo(px, baseY);
+      ctx.lineTo(px + 4, topY);
+      ctx.moveTo(px - 12, topY + 12);
+      ctx.lineTo(px + 20, topY + 9);
+      ctx.moveTo(px - 7, topY + 24);
+      ctx.lineTo(px + 15, topY + 22);
+    }
+  }
+  ctx.stroke();
+
+  // 3. Редкие карандашные пометки на полях тетради
+  for (let t = firstTile; t <= lastTile; t++) {
+    if (((t % 3) + 3) % 3 !== 1) continue;
+    const sx = t * tileW - scrollX + 95;
+    const h = Math.abs(Math.sin(t * 45.164) * 19341.1) % 1;
+    const sy = 95 + h * Math.min(160, viewH * 0.25);
+    const note = MARGIN_NOTES[((t % MARGIN_NOTES.length) + MARGIN_NOTES.length) % MARGIN_NOTES.length];
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate((h - 0.5) * 0.16);
+    ctx.fillText(note, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawSpeedLines() {
   const rk = getCurrentRank();
   if (rk.idx < 3 || state.mode !== 'play') return;
+
+  // Обычные спидлайны по направлению трассы (A+)
   const count = (rk.idx - 2) * 3;
-  ctx.save(); ctx.strokeStyle = 'rgba(22, 22, 22, 0.16)'; ctx.lineWidth = 1.2;
+  const tanAng = Math.tan(CONFIG.TRACK_ANGLE);
+  ctx.strokeStyle = 'rgba(22, 22, 22, 0.16)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
   for (let i = 0; i < count; i++) {
     const y = ((i * 137 + state.boilIdx * 53) % Math.max(100, viewH - 40)) + 20;
     const x = viewW - ((state.time * 1350 + i * 290) % (viewW + 240));
     const len = 55 + (i % 4) * 32;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y + len * Math.tan(CONFIG.TRACK_ANGLE)); ctx.stroke();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y + len * tanAng);
   }
-  ctx.restore();
+  ctx.stroke();
+
+  // Манга-лучи по углам/краям экрана на рангах S / SS / SSS
+  if (rk.idx >= 4) {
+    const intensity = rk.idx - 3; // 1 (S), 2 (SS), 3 (SSS)
+    const rayCount = 14 + intensity * 10;
+    const cx = viewW * 0.5, cy = viewH * 0.52;
+    const outerR = Math.hypot(cx, cy) + 20;
+    ctx.strokeStyle = `rgba(22, 22, 22, ${(0.10 + intensity * 0.045).toFixed(3)})`;
+    ctx.lineWidth = 1.1 + intensity * 0.25;
+    ctx.beginPath();
+    for (let i = 0; i < rayCount; i++) {
+      const jitter = boilHash(i * 7.3, state.boilIdx) * 0.04;
+      const ang = (i / rayCount) * Math.PI * 2 + jitter;
+      const innerFrac = 0.68 - intensity * 0.045 + (boilHash(i * 3.1, state.boilIdx) * 0.08);
+      const r0 = outerR * innerFrac;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      ctx.moveTo(cx + ca * r0, cy + sa * r0);
+      ctx.lineTo(cx + ca * outerR, cy + sa * outerR);
+    }
+    ctx.stroke();
+  }
 }
 
 function drawCallouts() {
@@ -2546,6 +2708,7 @@ function render() {
     ctx.fillRect(0, 0, viewW, viewH);
   }
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  drawNotebookParallax();
   drawSpeedLines();
 
   const anc = getAnchor();
