@@ -30,15 +30,33 @@
     background: rgba(247, 245, 238, 0.78);
     border-radius: 12px;
   }
-  #hudScore { font-size: clamp(22px, 5.5vw, 32px); font-weight: 700; line-height: 1.05; }
-  #hudRank { font-size: clamp(12px, 3.2vw, 15px); margin-top: 2px; opacity: 0.85; }
+  #hudScore { font-size: clamp(22px, 5.5vw, 32px); font-weight: 700; line-height: 1.05; transition: transform 0.14s cubic-bezier(0.2, 1.4, 0.4, 1); }
+  .rank-row { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-top: 2px; transition: transform 0.18s cubic-bezier(0.2, 1.6, 0.4, 1); }
+  #hudRankBadge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 24px; height: 22px; padding: 0 5px;
+    border: 1.8px solid #161616; border-radius: 999px;
+    font-size: 12px; font-weight: 900; line-height: 1;
+    background: transparent; transform: rotate(-5deg);
+    transition: background 0.15s, color 0.15s, transform 0.18s;
+  }
+  #hudRankBadge.fever-s { background: #ffe600; color: #161616; box-shadow: 1.5px 1.5px 0 #161616; }
+  #hudRankBadge.fever-sss { background: #ff3b30; color: #fff; box-shadow: 1.5px 1.5px 0 #161616; }
+  #hudRank { font-size: clamp(12px, 3.2vw, 15px); opacity: 0.88; font-weight: 700; }
+  .hud-pop { transform: scale(1.26) rotate(-3deg) !important; }
   .bar-track {
-    width: 124px; height: 4px; margin: 4px auto 0;
+    width: 132px; height: 4px; margin: 4px auto 0;
     border: 1px solid #222; border-radius: 3px; overflow: hidden;
     background: rgba(255,255,255,0.6);
   }
-  #hudRankBar { width: 0%; height: 100%; background: #161616; transition: width 0.1s linear; }
-  .hud-sub { display: flex; justify-content: center; gap: 10px; font-size: 11px; margin-top: 3px; opacity: 0.8; }
+  #hudRankBar { width: 0%; height: 100%; background: #161616; transition: width 0.1s linear, background 0.15s; }
+  #hudRankBar.fever-s { background: #e6b800; }
+  #hudRankBar.fever-sss { background: #ff3b30; }
+  .hud-sub { display: flex; justify-content: center; align-items: center; gap: 10px; font-size: 11px; margin-top: 3px; opacity: 0.85; }
+  .combo-wrap { display: inline-flex; flex-direction: column; align-items: center; transition: transform 0.16s cubic-bezier(0.2, 1.5, 0.4, 1); }
+  .combo-track { width: 46px; height: 2.5px; margin-top: 1px; background: rgba(22,22,22,0.16); border-radius: 2px; overflow: hidden; opacity: 0; transition: opacity 0.12s; }
+  .combo-track.active { opacity: 1; }
+  #hudComboBar { width: 100%; height: 100%; background: #161616; }
   #hudCombo, #hudCharge { font-weight: 700; }
 
   /* Кнопка меню */
@@ -142,10 +160,16 @@
 <div class="hud-top">
   <div class="score-box">
     <div id="hudScore">0</div>
-    <div id="hudRank">D — Скучно</div>
+    <div class="rank-row" id="hudRankRow">
+      <span id="hudRankBadge">D</span>
+      <span id="hudRank">Скучно</span>
+    </div>
     <div class="bar-track"><div id="hudRankBar"></div></div>
     <div class="hud-sub">
-      <span id="hudCombo">x1</span>
+      <div class="combo-wrap" id="hudComboWrap">
+        <span id="hudCombo">x1</span>
+        <div class="combo-track" id="hudComboTrack"><div id="hudComboBar"></div></div>
+      </div>
       <span id="hudSaved">Спасено: 0</span>
       <span id="hudCharge"></span>
     </div>
@@ -177,6 +201,13 @@
 
     <div class="btn-row">
       <button class="btn-sketch" id="btnSound" type="button">Звук: ВКЛ</button>
+    </div>
+
+    <div class="sec-title">Лист бумаги</div>
+    <div class="btn-row" id="themeRow">
+      <button class="btn-sketch" data-theme="sketch" type="button">Скетчбук</button>
+      <button class="btn-sketch" data-theme="grid" type="button">Тетрадь</button>
+      <button class="btn-sketch" data-theme="craft" type="button">Крафт</button>
     </div>
 
     <!-- КАСТОМИЗАЦИЯ ДЛЯ ИГРОКОВ -->
@@ -256,8 +287,17 @@ const EMBEDDED_ASSETS = {
 // ============================================================
 // КОНФИГУРАЦИЯ И БЕЗОПАСНЫЕ ХЕЛПЕРЫ
 // ============================================================
-const PAPER_HEX = '#f7f5ee';
-const PAPER_RGB = [247, 245, 238];
+let PAPER_HEX = '#f7f5ee';
+let PAPER_RGB = [247, 245, 238];
+const PAPER_THEMES = {
+  sketch: { hex: '#f7f5ee', rgb: [247, 245, 238] },
+  grid:   { hex: '#f8f9fc', rgb: [248, 249, 252] },
+  craft:  { hex: '#e7dac4', rgb: [231, 218, 196] }
+};
+let currentTheme = safeGet('trolley_theme_v1', 'sketch');
+if (!PAPER_THEMES[currentTheme]) currentTheme = 'sketch';
+PAPER_HEX = PAPER_THEMES[currentTheme].hex;
+PAPER_RGB = PAPER_THEMES[currentTheme].rgb;
 
 const CONFIG = {
   TRACK_ANGLE: 13.5 * Math.PI / 180,
@@ -292,11 +332,17 @@ function safeRemove(k) {
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d', { alpha: false });
 const hudScore = document.getElementById('hudScore');
+const hudRankRow = document.getElementById('hudRankRow');
+const hudRankBadge = document.getElementById('hudRankBadge');
 const hudRank = document.getElementById('hudRank');
 const hudRankBar = document.getElementById('hudRankBar');
+const hudComboWrap = document.getElementById('hudComboWrap');
 const hudCombo = document.getElementById('hudCombo');
+const hudComboTrack = document.getElementById('hudComboTrack');
+const hudComboBar = document.getElementById('hudComboBar');
 const hudSaved = document.getElementById('hudSaved');
 const hudCharge = document.getElementById('hudCharge');
+const themeRow = document.getElementById('themeRow');
 const startHint = document.getElementById('startHint');
 const gameOverBox = document.getElementById('gameOverBox');
 const goStats = document.getElementById('goStats');
@@ -1355,33 +1401,71 @@ function rebuildBgCache() {
   bg.setTransform(dpr, 0, 0, dpr, 0, 0);
   bg.fillStyle = paperPattern || PAPER_HEX;
   bg.fillRect(0, 0, viewW, viewH);
+  // Для школьной тетради — вертикальная красная линия полей
+  if (currentTheme === 'grid') {
+    const mx = viewW < 600 ? 34 : 68;
+    bg.strokeStyle = 'rgba(220, 75, 75, 0.28)';
+    bg.lineWidth = 1.4;
+    bg.beginPath();
+    bg.moveTo(mx, 0); bg.lineTo(mx, viewH);
+    bg.stroke();
+  }
 }
 function buildPaperPattern() {
+  const isGrid = currentTheme === 'grid';
+  const size = isGrid ? 144 : 140;
   const pc = document.createElement('canvas');
-  pc.width = 140; pc.height = 140;
+  pc.width = size; pc.height = size;
   const pg = pc.getContext('2d');
   pg.fillStyle = PAPER_HEX;
-  pg.fillRect(0, 0, 140, 140);
+  pg.fillRect(0, 0, size, size);
   try {
-    const id = pg.getImageData(0, 0, 140, 140), d = id.data;
+    const id = pg.getImageData(0, 0, size, size), d = id.data;
+    const grain = currentTheme === 'craft' ? 14 : (isGrid ? 5 : 9);
     for (let i = 0; i < d.length; i += 4) {
-      const n = (Math.random() - 0.5) * 9;
+      const n = (Math.random() - 0.5) * grain;
       d[i]     = Math.min(255, Math.max(0, PAPER_RGB[0] + n));
       d[i + 1] = Math.min(255, Math.max(0, PAPER_RGB[1] + n));
       d[i + 2] = Math.min(255, Math.max(0, PAPER_RGB[2] + n - 1));
     }
     pg.putImageData(id, 0, 0);
   } catch (_) {}
-  pg.strokeStyle = 'rgba(120, 110, 90, 0.05)';
-  pg.lineWidth = 0.8;
-  for (let k = 0; k < 14; k++) {
-    const x = Math.random() * 140, y = Math.random() * 140;
-    pg.beginPath(); pg.moveTo(x, y);
-    pg.lineTo(x + (Math.random() - 0.5) * 14, y + (Math.random() - 0.5) * 14);
+  if (isGrid) {
+    pg.strokeStyle = 'rgba(95, 145, 215, 0.19)';
+    pg.lineWidth = 1;
+    pg.beginPath();
+    for (let g = 0; g < size; g += 24) {
+      pg.moveTo(g + 0.5, 0); pg.lineTo(g + 0.5, size);
+      pg.moveTo(0, g + 0.5); pg.lineTo(size, g + 0.5);
+    }
     pg.stroke();
+  } else {
+    pg.strokeStyle = currentTheme === 'craft' ? 'rgba(95, 70, 40, 0.08)' : 'rgba(120, 110, 90, 0.05)';
+    pg.lineWidth = 0.8;
+    for (let k = 0; k < (currentTheme === 'craft' ? 24 : 14); k++) {
+      const x = Math.random() * size, y = Math.random() * size;
+      pg.beginPath(); pg.moveTo(x, y);
+      pg.lineTo(x + (Math.random() - 0.5) * 14, y + (Math.random() - 0.5) * 14);
+      pg.stroke();
+    }
   }
   paperPattern = ctx.createPattern(pc, 'repeat');
   rebuildBgCache();
+}
+function applyPaperTheme(key) {
+  if (!PAPER_THEMES[key]) return;
+  currentTheme = key;
+  PAPER_HEX = PAPER_THEMES[key].hex;
+  PAPER_RGB = PAPER_THEMES[key].rgb;
+  document.documentElement.style.background = PAPER_HEX;
+  document.body.style.background = PAPER_HEX;
+  safeSet('trolley_theme_v1', key);
+  if (themeRow) {
+    themeRow.querySelectorAll('[data-theme]').forEach(b => {
+      b.classList.toggle('btn-primary', b.dataset.theme === key);
+    });
+  }
+  buildPaperPattern();
 }
 
 function boilHash(v, boilIdx) {
@@ -1417,6 +1501,8 @@ const state = {
   bestScore: parseInt(safeGet('trolley_best_v6', '0'), 10) || 0,
   savedCount: 0,
   combo: 1,
+  maxCombo: 1,
+  maxRankIdx: 0,
   comboTimer: 0,
   styleMeter: 0,
   speed: CONFIG.BASE_SPEED,
@@ -1425,6 +1511,8 @@ const state = {
 
   camZoom: 1,
   camZoomBoost: 0,
+  camTilt: 0,
+  camTiltVel: 0,
   camOffsetY: 0,
   camOffsetYVel: 0,
 
@@ -1558,8 +1646,10 @@ function getWheelOffset(scale = 1) {
 }
 
 function getAnchor() {
+  const spdFrac = Math.max(0, Math.min(1, (state.speed - CONFIG.BASE_SPEED) / (CONFIG.MAX_SPEED - CONFIG.BASE_SPEED)));
+  const leadShift = spdFrac * (viewW < 600 ? 22 : 38);
   return {
-    x: viewW < 600 ? viewW * 0.25 : Math.min(viewW * 0.27, 240),
+    x: (viewW < 600 ? viewW * 0.25 : Math.min(viewW * 0.27, 240)) - leadShift,
     y: viewH * 0.59
   };
 }
@@ -1615,20 +1705,24 @@ function addRailScuff(wx, branch, len = 46, thick = 1.6) {
 
 function addCallout(text, wx, wy, scale = 1) {
   const pt = worldToScreen(wx, wy);
-  const margin = 82;
+  const margin = 88;
   const sz = Math.round(17 * scale);
   const font = `700 ${sz}px "Comic Sans MS", "Marker Felt", cursive, sans-serif`;
   ctx.font = font;
   const tw = ctx.measureText(text).width;
   state.callouts.push({
     text, sz, font, tw,
+    big: scale >= 1.0,
+    rot: (Math.random() - 0.5) * 0.14,
     x: Math.max(margin, Math.min(viewW - margin, pt.x)),
     y: Math.max(96, Math.min(viewH - 60, pt.y)),
     vy: -46, life: 1.0, maxLife: 1.0, scale
   });
 }
 
-function spawnSparks(wx, wy, count, spread = 1, upward = 1) {
+function spawnSparks(wx, wy, count, spread = 1, upward = 1, accentChance = 0) {
+  const rkIdx = getCurrentRank().idx;
+  const chance = accentChance || (rkIdx >= 4 ? (rkIdx >= 6 ? 0.55 : 0.35) : 0);
   for (let i = 0; i < count; i++) {
     const ang = -Math.PI * (0.15 + Math.random() * 0.7) * upward + (Math.random() - 0.5) * spread;
     const spd = 90 + Math.random() * 230;
@@ -1639,18 +1733,25 @@ function spawnSparks(wx, wy, count, spread = 1, upward = 1) {
       vy: Math.sin(ang) * spd - 35,
       len: 7 + Math.random() * 10,
       life: 0.22 + Math.random() * 0.2,
-      maxLife: 0.42
+      maxLife: 0.42,
+      accent: chance > 0 && Math.random() < chance ? (rkIdx >= 6 ? '#ff3b30' : '#ffbe00') : ''
     });
   }
 }
 
 function addScore(basePoints, label = '', wx = trolley.x, wy = trolley.y - 70, addCombo = false) {
-  if (addCombo) state.combo = Math.min(25, state.combo + 1);
+  if (addCombo) {
+    state.combo = Math.min(25, state.combo + 1);
+    if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+  }
   state.comboTimer = 3.4;
-  const gained = Math.round(basePoints * state.combo);
+  const feverMult = getCurrentRank().idx >= 4 ? 1.5 : 1.0;
+  const gained = Math.round(basePoints * state.combo * feverMult);
   state.score += gained;
   state.styleMeter = Math.min(5000, state.styleMeter + gained * 0.78);
-  if (label) addCallout(`${label} +${gained}`, wx, wy, basePoints >= 200 ? 1.12 : 0.95);
+  const rkNow = getCurrentRank().idx;
+  if (rkNow > state.maxRankIdx) state.maxRankIdx = rkNow;
+  if (label) addCallout(`${label} +${gained}`, wx, wy, basePoints >= 150 ? 1.12 : 0.95);
 }
 
 function getCurrentRank() {
@@ -1664,17 +1765,41 @@ function getCurrentRank() {
   return { idx, label: cur.label, pct };
 }
 
-const hudCache = { score: -1, rank: '', pct: '', combo: -1, saved: -1, charge: -1 };
+const hudCache = { score: -1, rankIdx: -1, pct: '', combo: -1, comboPct: '', saved: -1, charge: -1 };
+function triggerHudPop(el) {
+  if (!el) return;
+  el.classList.remove('hud-pop');
+  void el.offsetWidth;
+  el.classList.add('hud-pop');
+  clearTimeout(el._popT);
+  el._popT = setTimeout(() => el.classList.remove('hud-pop'), 170);
+}
 function updateHUD() {
   const sc = Math.floor(state.score);
   if (sc !== hudCache.score) { hudCache.score = sc; hudScore.textContent = sc; }
   const rk = getCurrentRank();
-  if (rk.label !== hudCache.rank) { hudCache.rank = rk.label; hudRank.textContent = rk.label; }
+  if (rk.idx !== hudCache.rankIdx) {
+    const upgraded = rk.idx > hudCache.rankIdx && hudCache.rankIdx >= 0;
+    hudCache.rankIdx = rk.idx;
+    const parts = rk.label.split(' — ');
+    hudRankBadge.textContent = parts[0];
+    hudRank.textContent = parts[1] || rk.label;
+    hudRankBadge.className = rk.idx >= 6 ? 'fever-sss' : (rk.idx >= 4 ? 'fever-s' : '');
+    hudRankBar.className = rk.idx >= 6 ? 'fever-sss' : (rk.idx >= 4 ? 'fever-s' : '');
+    if (upgraded) triggerHudPop(hudRankRow);
+  }
   const pctStr = rk.pct.toFixed(0) + '%';
   if (pctStr !== hudCache.pct) { hudCache.pct = pctStr; hudRankBar.style.width = pctStr; }
   if (state.combo !== hudCache.combo) {
+    const grew = state.combo > hudCache.combo && state.combo > 1;
     hudCache.combo = state.combo;
     hudCombo.textContent = state.combo > 1 ? `Комбо x${state.combo}` : 'x1';
+    hudComboTrack.classList.toggle('active', state.combo > 1);
+    if (grew) triggerHudPop(hudComboWrap);
+  }
+  if (state.combo > 1) {
+    const cPct = Math.max(0, Math.min(100, Math.round((state.comboTimer / 3.4) * 100))) + '%';
+    if (cPct !== hudCache.comboPct) { hudCache.comboPct = cPct; hudComboBar.style.width = cPct; }
   }
   if (state.savedCount !== hudCache.saved) {
     hudCache.saved = state.savedCount;
@@ -1746,7 +1871,8 @@ function triggerCrash() {
     state.bestScore = finalScore;
     safeSet('trolley_best_v6', String(finalScore));
   }
-  goStats.textContent = `Счёт: ${finalScore} · Рекорд: ${state.bestScore} · Спасено: ${state.savedCount}`;
+  const maxRankLetter = RANKS[state.maxRankIdx].label.split(' — ')[0];
+  goStats.innerHTML = `Счёт: <b>${finalScore}</b> · Рекорд: <b>${state.bestScore}</b><br>Спасено: <b>${state.savedCount}</b> · Макс. комбо: <b>x${state.maxCombo}</b> · Пик: <b>${maxRankLetter}</b>`;
   gameOverBox.style.display = 'block';
 }
 
@@ -1848,9 +1974,9 @@ function resetGame(startImmediately = false) {
   state.mode = startImmediately ? 'play' : 'ready';
   state.hitstop = 0; state.gameoverTimer = 0;
   state.score = 0; state.savedCount = 0;
-  state.combo = 1; state.comboTimer = 0; state.styleMeter = 0;
+  state.combo = 1; state.maxCombo = 1; state.maxRankIdx = 0; state.comboTimer = 0; state.styleMeter = 0;
   state.speed = CONFIG.BASE_SPEED; state.distance = 0; state.shake = 0;
-  state.camZoom = 1; state.camZoomBoost = 0; state.camOffsetY = 0; state.camOffsetYVel = 0;
+  state.camZoom = 1; state.camZoomBoost = 0; state.camTilt = 0; state.camTiltVel = 0; state.camOffsetY = 0; state.camOffsetYVel = 0;
   state.impactTimer = 0; state.slowMoTimer = 0; state.slowMoScale = 1;
   state.railDip = 0; state.railDipVel = 0;
   state.nextSpawnX = 560; state.wavesSinceFork = 1;
@@ -1929,9 +2055,10 @@ function doJump() {
     trolley.slamBounceWindow = 0;
     const manualBoost = trolley.isManual ? 1.15 : 1.0;
     const chargeBoost = 1.0 + trolley.springCharge * 0.085;
+    const feverBoost = getCurrentRank().idx >= 4 ? 1.08 : 1.0;
     trolley.vy = isSlamBounce
-      ? CONFIG.RAMP_VY * 1.04
-      : CONFIG.JUMP_VY * manualBoost * chargeBoost;
+      ? CONFIG.RAMP_VY * 1.04 * feverBoost
+      : CONFIG.JUMP_VY * manualBoost * chargeBoost * feverBoost;
     trolley.onGround = false;
     trolley.coyote = 0;
     trolley.isSlamming = false;
@@ -1944,8 +2071,9 @@ function doJump() {
       trolley.squashX = 0.76; trolley.squashY = 1.32;
       trolley.bend = -0.34; trolley.shear = -0.16;
       state.railDipVel += 260; state.railDipX = trolley.x;
+      state.camTiltVel -= 0.16;
       SFX.playJump(1.36);
-      spawnSparks(trolley.x, worldY, 12, 1.5, 1);
+      spawnSparks(trolley.x, worldY, 12, 1.5, 1, 0.5);
       spawnImpactRings(trolley.x, worldY, 64, 2, rail.slope);
       spawnDustPuffs(trolley.x, worldY, 3);
       addScore(95, 'СЛЭМ-БАТУТ!', trolley.x, worldY - 82, true);
@@ -2039,8 +2167,9 @@ function handleLanding(rail) {
       f.drifted = true; f.leverPanic = 1.2; trolley.driftingTimer = 1.1;
       state.impactTimer = 0.044;
       state.camZoomBoost = 0.06;
+      state.camTiltVel += 0.18;
       addScore(350, 'МУЛЬТИ-ТРЕК ДРИФТ!', trolley.x, wheelY - 95, true);
-      spawnSparks(trolley.x, wheelY, 18, 2.0, 1);
+      spawnSparks(trolley.x, wheelY, 18, 2.0, 1, 0.55);
       spawnImpactRings(trolley.x, wheelY, 72, 2, rail.slope);
       spawnDustPuffs(trolley.x, wheelY, 4);
     }
@@ -2077,6 +2206,7 @@ function handleLanding(rail) {
   state.railDipX = trolley.x;
   state.railDipVel += wasSlam ? 330 : 200;
   state.camOffsetYVel += wasSlam ? 90 : 48;
+  if (wasSlam) state.camTiltVel += 0.16;
   trolley.suspVel += wasSlam ? 230 : 145;
   trolley.squashX = wasSlam ? 1.30 : 1.22;
   trolley.squashY = wasSlam ? 0.70 : 0.78;
@@ -2161,6 +2291,8 @@ function update(rawDt) {
   state.railDip += state.railDipVel * dt;
   state.camOffsetYVel += (-state.camOffsetY * 90 - state.camOffsetYVel * 11) * dt;
   state.camOffsetY += state.camOffsetYVel * dt;
+  state.camTiltVel += (-state.camTilt * 85 - state.camTiltVel * 10) * dt;
+  state.camTilt = Math.max(-0.032, Math.min(0.032, state.camTilt + state.camTiltVel * dt));
 
   for (let i = state.sparks.length - 1; i >= 0; i--) {
     const sp = state.sparks[i];
@@ -2237,7 +2369,12 @@ function update(rawDt) {
   if (trolley.slamBounceWindow > 0) trolley.slamBounceWindow = Math.max(0, trolley.slamBounceWindow - dt);
   if (trolley.driftingTimer > 0) {
     trolley.driftingTimer = Math.max(0, trolley.driftingTimer - dt);
-    if (Math.random() < 0.6) spawnSparks(trolley.x - 10, getWheelOffset(1), 2, 1.6, 1);
+    if (Math.random() < 0.6) spawnSparks(trolley.x - 10, getWheelOffset(1), 2, 1.6, 1, 0.5);
+  }
+  // В Fever Mode (S+) летят редкие маркерные искры из-под колёс
+  if (rkBoil >= 4 && trolley.onGround && Math.random() < (rkBoil >= 6 ? 0.34 : 0.18)) {
+    const rCur = getRailAt(trolley.x, trolley.branch);
+    spawnSparks(trolley.x - 24 * trolley.perspScale, rCur.y + getWheelOffset(trolley.perspScale), 1, 0.9, 0.7, 0.85);
   }
 
   let rail = getRailAt(trolley.x, trolley.branch);
@@ -2313,6 +2450,7 @@ function update(rawDt) {
         trolley.vy = CONFIG.RAMP_VY * (1 + trolley.springCharge * 0.04);
         trolley.accumRot = 0; trolley.flipsThisAir = 0;
         trolley.squashX = 0.80; trolley.squashY = 1.28; trolley.bend = -0.34;
+        state.camTiltVel -= 0.15;
         SFX.playJump(1.32);
         spawnSparks(rp.x + rp.w, wheelBaseY - rp.h, 11, 1.3, 1);
         spawnImpactRings(rp.x + rp.w, wheelBaseY - rp.h, 52, 1, -0.3);
@@ -2375,7 +2513,8 @@ function update(rawDt) {
         if (trolley.x >= w.x0 && trolley.x <= w.x1) {
           const tWire = (trolley.x - w.x0) / Math.max(1, w.x1 - w.x0);
           const wireY = w.y + Math.sin(tWire * Math.PI) * 18;
-          if (Math.abs(roofY - wireY) < 28 && Math.abs(normAngle(trolley.angle - rail.slope)) < 0.78) {
+          const wireGrab = rkBoil >= 4 ? 46 : 28;
+          if (Math.abs(roofY - wireY) < wireGrab && Math.abs(normAngle(trolley.angle - rail.slope)) < 0.78) {
             trolley.grindingWire = w;
             trolley.vy = 0; trolley.angularVel = 0;
             if (!w.used) {
@@ -2667,13 +2806,27 @@ function drawTrolleyEntity() {
     ctx.restore();
   }
 
-  // Тень строго внутри своей колеи
+  // Тень строго внутри своей колеи + «прицел» идеального приземления (±10°) в воздухе
   const heightAbove = Math.max(0, -trolley.y);
   const shadowScale = Math.max(0.28, 1 - heightAbove / 320);
+  const alignedInAir = !trolley.onGround && !trolley.grindingWire && Math.abs(normAngle(trolley.angle - rail.slope)) <= CONFIG.MANUAL_MIN_ANG;
   ctx.save();
   ctx.translate(trolley.x, wheelY + 2 * sc);
   ctx.rotate(rail.slope);
-  ctx.fillStyle = `rgba(22, 22, 22, ${0.14 * shadowScale})`;
+  if (alignedInAir) {
+    ctx.strokeStyle = 'rgba(255, 224, 0, 0.72)';
+    ctx.lineWidth = 4.5 * sc;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.34, 0); ctx.lineTo(w * 0.34, 0);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(22, 22, 22, 0.78)';
+    ctx.lineWidth = 1.6 * sc;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.36, -4 * sc); ctx.lineTo(-w * 0.36, 4 * sc);
+    ctx.moveTo(w * 0.36, -4 * sc); ctx.lineTo(w * 0.36, 4 * sc);
+    ctx.stroke();
+  }
+  ctx.fillStyle = `rgba(22, 22, 22, ${(alignedInAir ? 0.24 : 0.14) * shadowScale})`;
   ctx.beginPath();
   ctx.ellipse(0, 0, w * 0.36 * shadowScale, 4.5 * sc * shadowScale, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -2773,7 +2926,15 @@ function drawSparks() {
   for (let i = 0; i < state.sparks.length; i++) {
     const sp = state.sparks[i];
     const a = Math.max(0, sp.life / sp.maxLife);
-    ctx.strokeStyle = `rgba(22, 22, 22, ${a * 0.9})`; ctx.lineWidth = 1.4;
+    if (sp.accent) {
+      ctx.globalAlpha = Math.min(1, a * 1.15);
+      ctx.strokeStyle = sp.accent;
+      ctx.lineWidth = 2.1;
+    } else {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = `rgba(22, 22, 22, ${a * 0.9})`;
+      ctx.lineWidth = 1.4;
+    }
     const mag = Math.hypot(sp.vx, sp.vy) || 1;
     ctx.beginPath();
     ctx.moveTo(sp.x, sp.y);
@@ -2898,10 +3059,53 @@ function drawCallouts() {
     const c = state.callouts[i];
     const a = Math.min(1, (c.life / c.maxLife) * 1.6);
     if (c.font !== lastFont) { ctx.font = c.font; lastFont = c.font; }
-    ctx.fillStyle = `rgba(247, 245, 238, ${a * 0.78})`;
-    ctx.fillRect(c.x - c.tw * 0.5 - 6, c.y - c.sz * 0.6, c.tw + 12, c.sz * 1.2);
-    ctx.fillStyle = `rgba(22, 22, 22, ${a})`;
-    ctx.fillText(c.text, c.x, c.y);
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(c.rot || 0);
+    ctx.globalAlpha = a;
+    const hw = c.tw * 0.5 + 10, hh = c.sz * 0.68;
+
+    if (c.big) {
+      // Комиксная рваная вспышка + косой штрих жёлтого текстовыделителя
+      ctx.fillStyle = PAPER_HEX;
+      ctx.strokeStyle = '#161616';
+      ctx.lineWidth = 1.6;
+      const spikes = 12;
+      ctx.beginPath();
+      for (let k = 0; k < spikes * 2; k++) {
+        const ang = (k / (spikes * 2)) * Math.PI * 2;
+        const mult = (k & 1) === 0 ? 1.18 : 0.88;
+        const px = Math.cos(ang) * (hw + 6) * mult;
+        const py = Math.sin(ang) * (hh + 5) * mult;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 230, 0, 0.72)';
+      ctx.beginPath();
+      ctx.moveTo(-hw + 2, -hh * 0.35);
+      ctx.lineTo(hw - 1, -hh * 0.52);
+      ctx.lineTo(hw - 4, hh * 0.48);
+      ctx.lineTo(-hw + 5, hh * 0.58);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Косой росчерк текстовыделителя под текстом
+      ctx.fillStyle = 'rgba(255, 230, 0, 0.52)';
+      ctx.beginPath();
+      ctx.moveTo(-hw + 3, -hh * 0.25);
+      ctx.lineTo(hw - 2, -hh * 0.45);
+      ctx.lineTo(hw - 4, hh * 0.52);
+      ctx.lineTo(-hw + 5, hh * 0.62);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#161616';
+    ctx.fillText(c.text, 0, 0);
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -2926,7 +3130,7 @@ function render() {
 
   ctx.save();
   ctx.translate(anc.x + sx, anc.y + state.camOffsetY + sy);
-  ctx.rotate(CONFIG.TRACK_ANGLE);
+  ctx.rotate(CONFIG.TRACK_ANGLE + state.camTilt);
   ctx.scale(state.camZoom, state.camZoom);
   ctx.translate(-trolley.x, 0);
 
@@ -3061,7 +3265,12 @@ window.addEventListener('resize', resize);
 
 // Запуск
 resize();
-buildPaperPattern();
+if (themeRow) {
+  themeRow.querySelectorAll('[data-theme]').forEach(btn => {
+    btn.onclick = () => applyPaperTheme(btn.dataset.theme);
+  });
+}
+applyPaperTheme(currentTheme);
 WebGLDeformer.init();
 SpriteManager.init();
 resetGame(false);
