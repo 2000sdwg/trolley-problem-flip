@@ -49,14 +49,14 @@
     border: 1px solid #222; border-radius: 3px; overflow: hidden;
     background: rgba(255,255,255,0.6);
   }
-  #hudRankBar { width: 0%; height: 100%; background: #161616; transition: width 0.1s linear, background 0.15s; }
+  #hudRankBar { width: 100%; height: 100%; background: #161616; transform-origin: left center; transform: scaleX(0); will-change: transform; transition: background 0.15s; }
   #hudRankBar.fever-s { background: #e6b800; }
   #hudRankBar.fever-sss { background: #ff3b30; }
   .hud-sub { display: flex; justify-content: center; align-items: center; gap: 10px; font-size: 11px; margin-top: 3px; opacity: 0.85; }
-  .combo-wrap { display: inline-flex; flex-direction: column; align-items: center; transition: transform 0.16s cubic-bezier(0.2, 1.5, 0.4, 1); }
+  .combo-wrap { display: inline-flex; flex-direction: column; align-items: center; will-change: transform; }
   .combo-track { width: 46px; height: 2.5px; margin-top: 1px; background: rgba(22,22,22,0.16); border-radius: 2px; overflow: hidden; opacity: 0; transition: opacity 0.12s; }
   .combo-track.active { opacity: 1; }
-  #hudComboBar { width: 100%; height: 100%; background: #161616; }
+  #hudComboBar { width: 100%; height: 100%; background: #161616; transform-origin: left center; transform: scaleX(1); will-change: transform; }
   #hudCombo, #hudCharge { font-weight: 700; }
 
   /* Кнопка меню */
@@ -1296,93 +1296,23 @@ const SpriteManager = (() => {
 })();
 
 // ============================================================
-// МОДУЛЬ 3: WEBGL-ДЕФОРМАЦИЯ ВАГОНЕТКИ (СЕТКА 14×8, 60 FPS)
+// МОДУЛЬ 3: БЫСТРАЯ 2D-ДЕФОРМАЦИЯ ВАГОНЕТКИ (БЕЗ WEBGL READBACK)
 // ============================================================
 const WebGLDeformer = (() => {
-  const BUF_SIZE = 340;
-  let glCanvas = null, gl = null, prog = null, idxCount = 0, uLoc = {};
-  const texCache = new WeakMap();
-
-  function init() {
-    try {
-      glCanvas = document.createElement('canvas');
-      glCanvas.width = BUF_SIZE; glCanvas.height = BUF_SIZE;
-      gl = glCanvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: true });
-      if (!gl) return;
-      const vsSrc = `
-        attribute vec2 aPos; varying vec2 vUv;
-        uniform vec2 uSize; uniform vec2 uSquash; uniform float uShear; uniform float uBend; uniform float uAngle;
-        void main() {
-          vUv = aPos + 0.5;
-          vec2 p = aPos * uSize;
-          p.x *= uSquash.x; p.y *= uSquash.y;
-          p.x += p.y * uShear;
-          p.y += uBend * (aPos.x * aPos.x * 4.0 - 0.35);
-          float c = cos(uAngle), s = sin(uAngle);
-          gl_Position = vec4(p.x * c - p.y * s, -(p.x * s + p.y * c), 0.0, 1.0);
-        }`;
-      const fsSrc = `precision mediump float; varying vec2 vUv; uniform sampler2D uTex; void main() { gl_FragColor = texture2D(uTex, vUv); }`;
-      const comp = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
-      prog = gl.createProgram();
-      gl.attachShader(prog, comp(gl.VERTEX_SHADER, vsSrc));
-      gl.attachShader(prog, comp(gl.FRAGMENT_SHADER, fsSrc));
-      gl.linkProgram(prog); gl.useProgram(prog);
-
-      const cols = 14, rows = 8, verts = [], indices = [];
-      for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) verts.push(c / cols - 0.5, r / rows - 0.5);
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        const i = r * (cols + 1) + c;
-        indices.push(i, i + 1, i + cols + 1, i + 1, i + cols + 2, i + cols + 1);
-      }
-      idxCount = indices.length;
-      const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
-      const aPos = gl.getAttribLocation(prog, 'aPos'); gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
-      uLoc = {
-        size: gl.getUniformLocation(prog, 'uSize'), squash: gl.getUniformLocation(prog, 'uSquash'),
-        shear: gl.getUniformLocation(prog, 'uShear'), bend: gl.getUniformLocation(prog, 'uBend'), angle: gl.getUniformLocation(prog, 'uAngle')
-      };
-      gl.viewport(0, 0, BUF_SIZE, BUF_SIZE);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.clearColor(0, 0, 0, 0);
-    } catch (_) { gl = null; prog = null; }
-  }
-
-  function getTex(imgCanvas) {
-    let tex = texCache.get(imgCanvas);
-    if (!tex) {
-      tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgCanvas);
-      texCache.set(imgCanvas, tex);
-    }
-    return tex;
-  }
-
+  function init() {}
   function drawTrolley(ctx2d, imgCanvas, cx, cy, drawW, drawH, angleRad, bend, squashX, squashY, shear) {
     if (!imgCanvas) return;
-    const noDeform = Math.abs(bend) < 0.002 && Math.abs(squashX - 1) < 0.002 && Math.abs(squashY - 1) < 0.002 && Math.abs(shear) < 0.002;
-    if (!gl || !prog || noDeform) {
-      ctx2d.save(); ctx2d.translate(cx, cy);
-      if (angleRad !== 0) ctx2d.rotate(angleRad);
-      if (!noDeform) ctx2d.transform(squashX, 0, shear, squashY, 0, 0);
-      ctx2d.drawImage(imgCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
-      ctx2d.restore(); return;
+    ctx2d.save();
+    ctx2d.translate(cx, cy);
+    if (angleRad !== 0) ctx2d.rotate(angleRad);
+    const sx = squashX + Math.abs(bend) * 0.08;
+    const sy = squashY - bend * 0.10;
+    const sh = shear + bend * 0.12;
+    if (Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002 || Math.abs(sh) > 0.002) {
+      ctx2d.transform(sx, 0, sh, sy, 0, 0);
     }
-    const boxWorld = Math.max(drawW, drawH) * 2.15;
-    const normW = (drawW / boxWorld) * 2.0, normH = (drawH / boxWorld) * 2.0;
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bindTexture(gl.TEXTURE_2D, getTex(imgCanvas));
-    gl.uniform2f(uLoc.size, normW, normH);
-    gl.uniform2f(uLoc.squash, squashX, squashY);
-    gl.uniform1f(uLoc.shear, shear);
-    gl.uniform1f(uLoc.bend, bend * normH);
-    gl.uniform1f(uLoc.angle, angleRad);
-    gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
-    ctx2d.drawImage(glCanvas, cx - boxWorld / 2, cy - boxWorld / 2, boxWorld, boxWorld);
+    ctx2d.drawImage(imgCanvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    ctx2d.restore();
   }
   return { init, drawTrolley };
 })();
@@ -1765,14 +1695,15 @@ function getCurrentRank() {
   return { idx, label: cur.label, pct };
 }
 
-const hudCache = { score: -1, rankIdx: -1, pct: '', combo: -1, comboPct: '', saved: -1, charge: -1 };
+const hudCache = { score: -1, rankIdx: -1, pct: -1, combo: -1, comboPct: -1, saved: -1, charge: -1 };
 function triggerHudPop(el) {
-  if (!el) return;
-  el.classList.remove('hud-pop');
-  void el.offsetWidth;
-  el.classList.add('hud-pop');
-  clearTimeout(el._popT);
-  el._popT = setTimeout(() => el.classList.remove('hud-pop'), 170);
+  if (!el || !el.animate) return;
+  try {
+    el.animate([
+      { transform: 'scale(1.26) rotate(-3deg)' },
+      { transform: 'scale(1) rotate(0deg)' }
+    ], { duration: 170, easing: 'cubic-bezier(0.2, 1.5, 0.4, 1)' });
+  } catch (_) {}
 }
 function updateHUD() {
   const sc = Math.floor(state.score);
@@ -1788,8 +1719,11 @@ function updateHUD() {
     hudRankBar.className = rk.idx >= 6 ? 'fever-sss' : (rk.idx >= 4 ? 'fever-s' : '');
     if (upgraded) triggerHudPop(hudRankRow);
   }
-  const pctStr = rk.pct.toFixed(0) + '%';
-  if (pctStr !== hudCache.pct) { hudCache.pct = pctStr; hudRankBar.style.width = pctStr; }
+  const pctInt = Math.round(rk.pct);
+  if (pctInt !== hudCache.pct) {
+    hudCache.pct = pctInt;
+    hudRankBar.style.transform = `scaleX(${(pctInt / 100).toFixed(2)})`;
+  }
   if (state.combo !== hudCache.combo) {
     const grew = state.combo > hudCache.combo && state.combo > 1;
     hudCache.combo = state.combo;
@@ -1798,8 +1732,11 @@ function updateHUD() {
     if (grew) triggerHudPop(hudComboWrap);
   }
   if (state.combo > 1) {
-    const cPct = Math.max(0, Math.min(100, Math.round((state.comboTimer / 3.4) * 100))) + '%';
-    if (cPct !== hudCache.comboPct) { hudCache.comboPct = cPct; hudComboBar.style.width = cPct; }
+    const cPct = Math.max(0, Math.min(50, Math.round((state.comboTimer / 3.4) * 50)));
+    if (cPct !== hudCache.comboPct) {
+      hudCache.comboPct = cPct;
+      hudComboBar.style.transform = `scaleX(${(cPct / 50).toFixed(2)})`;
+    }
   }
   if (state.savedCount !== hudCache.saved) {
     hudCache.saved = state.savedCount;
@@ -2948,6 +2885,22 @@ const MARGIN_NOTES = [
   'утилитаризм?', 'кант против!', '← стрелка', '360°!',
   'моральный дрифт', 'не тормози!', 'выбор за тобой', 'а если прыгнуть?'
 ];
+const noteSprites = [];
+function buildNoteSprites() {
+  if (noteSprites.length) return;
+  MARGIN_NOTES.forEach((text, i) => {
+    const c = document.createElement('canvas');
+    c.width = 160; c.height = 38;
+    const g = c.getContext('2d');
+    g.translate(80, 19);
+    g.rotate(((i % 5) - 2) * 0.045);
+    g.font = 'italic 600 13px "Comic Sans MS", "Marker Felt", cursive, sans-serif';
+    g.fillStyle = 'rgba(22, 22, 22, 0.13)';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 0, 0);
+    noteSprites.push(c);
+  });
+}
 
 function drawNotebookParallax() {
   const tileW = 380;
@@ -2955,14 +2908,8 @@ function drawNotebookParallax() {
   const firstTile = Math.floor(scrollX / tileW) - 1;
   const lastTile = firstTile + Math.ceil(viewW / tileW) + 2;
 
-  ctx.save();
   ctx.strokeStyle = 'rgba(22, 22, 22, 0.11)';
-  ctx.fillStyle = 'rgba(22, 22, 22, 0.12)';
   ctx.lineWidth = 1.15;
-  ctx.font = 'italic 600 13px "Comic Sans MS", "Marker Felt", cursive, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-
   ctx.beginPath();
   for (let t = firstTile; t <= lastTile; t++) {
     const sx = t * tileW - scrollX;
@@ -2994,20 +2941,16 @@ function drawNotebookParallax() {
   }
   ctx.stroke();
 
-  // 3. Редкие карандашные пометки на полях тетради
+  // 3. Редкие карандашные пометки из кэш-спрайтов (без fillText каждый кадр)
+  if (!noteSprites.length) buildNoteSprites();
   for (let t = firstTile; t <= lastTile; t++) {
     if (((t % 3) + 3) % 3 !== 1) continue;
-    const sx = t * tileW - scrollX + 95;
+    const sx = t * tileW - scrollX + 40;
     const h = Math.abs(Math.sin(t * 45.164) * 19341.1) % 1;
-    const sy = 95 + h * Math.min(160, viewH * 0.25);
-    const note = MARGIN_NOTES[((t % MARGIN_NOTES.length) + MARGIN_NOTES.length) % MARGIN_NOTES.length];
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.rotate((h - 0.5) * 0.16);
-    ctx.fillText(note, 0, 0);
-    ctx.restore();
+    const sy = 76 + h * Math.min(160, viewH * 0.25);
+    const sp = noteSprites[((t % noteSprites.length) + noteSprites.length) % noteSprites.length];
+    ctx.drawImage(sp, sx, sy);
   }
-  ctx.restore();
 }
 
 function drawSpeedLines() {
@@ -3160,14 +3103,14 @@ function render() {
   ctx.restore();
   drawCallouts();
 
-  // Комиксный импакт-фрейм (краткая инверсия на 2–3 кадра)
+  // Быстрый комиксный импакт-фрейм (без тяжёлого difference software-fallback)
   if (state.impactTimer > 0) {
-    ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalCompositeOperation = 'difference';
-    ctx.fillStyle = '#f2efe6';
+    ctx.fillStyle = 'rgba(22, 22, 22, 0.18)';
     ctx.fillRect(0, 0, viewW, viewH);
-    ctx.restore();
+    ctx.strokeStyle = 'rgba(255, 230, 0, 0.85)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, viewW - 8, viewH - 8);
   }
 }
 
@@ -3177,7 +3120,10 @@ function render() {
 function resize() {
   viewW = window.innerWidth;
   viewH = window.innerHeight;
-  dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const rawDpr = window.devicePixelRatio || 1;
+  const maxPixels = 2100000;
+  const maxDprByArea = Math.sqrt(maxPixels / Math.max(1, viewW * viewH));
+  dpr = Math.max(1, Math.min(rawDpr, 1.5, maxDprByArea));
   canvas.width = Math.round(viewW * dpr);
   canvas.height = Math.round(viewH * dpr);
   canvas.style.width = viewW + 'px';
