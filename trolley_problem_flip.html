@@ -2333,7 +2333,7 @@ function update(rawDt) {
       ev.animTime += dt * 9.5;
     }
     const stopX = ev.x - 168;
-    const sisyX = ev.x - 42 + ev.progress * 100;
+    const sisyX = ev.x - 55 + ev.progress * 145;
     const blocking = ev.progress >= 0.18 && ev.progress <= 0.78;
 
     if (ev.phase === 'approach' && trolley.branch === 0 && trolley.onGround && ev.progress < 0.78 && trolley.x >= ev.manX - 40 && trolley.x <= stopX + 20) {
@@ -3206,11 +3206,11 @@ function drawSisyphusLayer(minX, maxX, layer) {
       ctx.restore();
     }
 
-    // 2. Сизиф с камнем, перекатывающий его поперёк рельсов (под правильным горизонтальным углом!)
-    const isFront = ev.progress >= 0.45;
+    // 2. Сизиф с камнем: идёт снизу-слева вверх-вправо через рельсы (строго вперёд по ходу камня, без наклона в гору)
+    const isFront = ev.progress < 0.55;
     if ((layer === 'front') === isFront && sisyImg && ev.progress < 1.15) {
-      const sx = ev.x - 42 + ev.progress * 100;
-      const sy = -104 + ev.progress * 206;
+      const sx = ev.x - 55 + ev.progress * 145;
+      const sy = 105 - ev.progress * 205;
       const sh = 112;
       const sw = sh * (EXTRA_ASSETS.sisyFW / EXTRA_ASSETS.sisyFH);
       const fIdx = Math.floor(ev.animTime) % EXTRA_ASSETS.sisyFrames;
